@@ -62,6 +62,12 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     out_wav = Path(opts.output) if opts.output else Path(f"{slug}-shanty.wav")
     if out_wav.suffix.lower() == ".mp3":
         out_wav = out_wav.with_suffix(".wav")
+    elif out_wav.suffix.lower() not in (".wav", ".flac"):
+        out_wav = out_wav.with_name(out_wav.name + ".wav")
+    song = Path(opts.source).expanduser()
+    for made in (out_wav, out_wav.with_suffix(".mp3") if opts.mp3 else out_wav):
+        if song.is_file() and made.exists() and made.samefile(song):
+            raise ValueError(f"the shanty would replace the song itself ({made}); give it another name with -o")
 
     # Cached stages are keyed on the inputs that shape them.
     # Local files and stems are keyed on their contents, so an edited file is never stale.
@@ -73,11 +79,14 @@ def run_pipeline(opts: PipelineOptions) -> Path:
         src_id = "file:" + content_id(Path(opts.source)) if Path(opts.source).expanduser().is_file() else opts.source
     key = json.dumps({"src": src_id, "start": opts.start, "dur": opts.duration})
     key_file = work / "input.key"
-    if not opts.force and key_file.exists() and key_file.read_text() != key:
+    changed = key_file.exists() and key_file.read_text() != key
+    if changed and not opts.force:
         log("Input changed since the last run in this folder; recomputing")
-        force = True
-    else:
-        force = opts.force
+    force = opts.force or changed
+    if force:
+        # Forget the last song's stages before noting the new input: a run stopped half-way
+        # must not leave its stems, analysis or words looking like this song's.
+        _forget(work, "source.wav", "title.txt", "stems.key", "analysis.key", "lyrics.key", "singers.key")
     key_file.write_text(key)
 
     # 1. Source audio (not needed when the user brings their own stems)
@@ -91,7 +100,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
 
     # 2. Stems
     if opts.stems_dir:
-        stems = stems_from_dir(Path(opts.stems_dir))
+        stems = stems_from_dir(Path(opts.stems_dir), work)
     else:
         stems_dir = work / "stems"
         cached = {"vocals": stems_dir / "vocals.wav", "accompaniment": stems_dir / "accompaniment.wav"}
@@ -101,6 +110,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
             log("Using cached stems")
             stems = cached
         else:
+            _forget(work, "stems.key", "analysis.key", "lyrics.key", "singers.key")
             stems = separate(src_wav, stems_dir, opts.demucs_model)
             stems_key.write_text(skey)
             force = True  # new stems: analysis and lyrics follow them
@@ -247,7 +257,7 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
     if opts.no_lyrics:
         return []
     if opts.lyrics_file:
-        return read_lyrics_file(Path(opts.lyrics_file), duration)
+        return read_lyrics_file(Path(opts.lyrics_file), duration, opts.start or 0.0)
     cache = work / "lyrics.json"
     key_file = work / "lyrics.key"
     key = json.dumps({"whisper_model": opts.whisper_model, "language": opts.language, "reader": 3})
@@ -292,6 +302,11 @@ def _fetch_kokoro() -> None:
         install_kokoro()
     except (Exception, SystemExit) as exc:  # offline, missing extras, damaged download
         log(f"Couldn't install the singing voice: {exc}")
+
+
+def _forget(work: Path, *names: str) -> None:
+    for name in names:
+        (work / name).unlink(missing_ok=True)
 
 
 def _stage_changed(key_file: Path, key: str) -> bool:

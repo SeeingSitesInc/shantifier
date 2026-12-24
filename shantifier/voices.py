@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import re
 import shutil
 import sys
 import tempfile
@@ -176,6 +177,8 @@ class _RangeFile(io.RawIOBase):
         end = min(self.size, self.pos + len(buf)) - 1
         req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
         with urllib.request.urlopen(req) as resp:
+            if resp.status != 206:
+                raise RuntimeError(f"{self.url} doesn't send parts of a file; try again later")
             data = resp.read()
         buf[: len(data)] = data
         self.pos += len(data)
@@ -308,8 +311,10 @@ def install_catalog(name: str, accepted: bool, home: Path) -> Path:
 
 
 def install_local(src: Path, home: Path, name: str | None) -> Path:
-    src = src.expanduser()
+    src = src.expanduser().resolve()  # "." has no name of its own
     name = name or src.stem.lower().replace(" ", "-")
+    if not re.fullmatch(r"\w[\w.-]*", name):  # it becomes a folder name, and that folder is replaced
+        raise SystemExit(f"{name!r} can't name a voicebank: give letters, digits and dashes with --name")
     dest = home / "voicebanks" / name
     with tempfile.TemporaryDirectory(dir=home) as td:
         if src.is_file():
@@ -318,10 +323,11 @@ def install_local(src: Path, home: Path, name: str | None) -> Path:
             root = _bank_root(unpack)
         else:
             root = _bank_root(src)
+        copy = shutil.copytree(root, Path(td) / "bank")  # first: the source may be the installed bank itself
         if dest.exists():
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(root, dest)
+        shutil.move(str(copy), str(dest))
     print(f"Installed {dest}. Make sure its vocoder is installed too (see the README).", file=sys.stderr)
     return dest
 

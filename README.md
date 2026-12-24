@@ -237,7 +237,9 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
   `accompaniment.wav` (or Demucs-style `drums/bass/other.wav`).
 - `--lyrics-file` uses your own lyrics instead of transcribing: `.lrc` (timed
   lines), `.txt` (untimed lines), or `.json` in the format the transcription
-  step caches as `lyrics.json` (timed words). If Whisper is unavailable the shanty is still made, without
+  step caches as `lyrics.json` (timed words). An `.lrc` is timed for the whole
+  song: with `--start` or `--duration` only that part's lines are used.
+  Headings like `[Chorus]` are skipped. If Whisper is unavailable the shanty is still made, without
   lyrics.
 - The work folder keeps everything in between: `stems/`, `analysis.json`,
   `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`,

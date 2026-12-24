@@ -114,16 +114,23 @@ def split_long_lines(lines: list[LyricLine], max_words: int = 9) -> list[LyricLi
 
 _WORD_STAMP = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>")
 _LRC = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
+_HEADING = re.compile(r"\[[^\]]*\]")  # "[Chorus]", "[Verse 2]", and the "[ar:Name]" tags of an .lrc
 
 
-def read_lyrics_file(path: Path, duration: float) -> list[LyricLine]:
+def read_lyrics_file(path: Path, duration: float, clip_start: float = 0.0) -> list[LyricLine]:
     """Read .lrc (timed), .json (our own format) or plain text lyrics.
 
     Plain text has no timing, so lines are spread evenly over the clip; the
-    arrangement still uses them for the lyric sheet and phrase roles.
+    arrangement still uses them for the lyric sheet and phrase roles. The
+    times in an .lrc are the whole song's: with a clip that starts
+    ``clip_start`` seconds in, only its lines are kept, counted from there.
     """
     path = Path(path)
-    text = path.read_text(encoding="utf-8")
+    raw_bytes = path.read_bytes()
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:  # saved by an older Windows editor
+        text = raw_bytes.decode("cp1252", errors="replace")
     if path.suffix.lower() == ".json":
         data = json.loads(text)
         return [
@@ -141,27 +148,42 @@ def read_lyrics_file(path: Path, duration: float) -> list[LyricLine]:
     for raw in text.splitlines():
         stamps = _LRC.findall(raw)
         body = _LRC.sub("", raw).strip()
+        if _HEADING.fullmatch(body):
+            continue
         if stamps:
             for m, s in stamps:
                 timed.append((int(m) * 60 + float(s), body))
-        elif body and not re.match(r"^\[[a-z]+:", body, re.IGNORECASE):
+        elif body:
             plain.append(body)
     lines: list[LyricLine] = []
     if timed:
         timed.sort()
         for i, (t, body) in enumerate(timed):
-            end = timed[i + 1][0] if i + 1 < len(timed) else min(duration, t + 4.0)
+            end = timed[i + 1][0] if i + 1 < len(timed) else max(t + 0.5, min(clip_start + duration, t + 4.0))
             if _WORD_STAMP.search(body):
                 line = _line_with_word_stamps(body, t, end)
                 if line.words:
                     lines.append(line)
             elif body:
                 lines.append(_line_with_even_words(body, t, end))
+        lines = _clip(lines, clip_start, duration)
     elif plain:
         step = duration / len(plain)
         for i, body in enumerate(plain):
             lines.append(_line_with_even_words(body, i * step, (i + 1) * step))
     return lines
+
+
+def _clip(lines: list[LyricLine], start: float, duration: float) -> list[LyricLine]:
+    """The words sung between ``start`` and ``start + duration``, timed from ``start``."""
+    out = []
+    for ln in lines:
+        words = [Word(w.text, w.start - start, w.end - start) for w in ln.words if start <= w.start < start + duration]
+        if words:
+            text = ln.text if len(words) == len(ln.words) else " ".join(w.text for w in words)
+            out.append(LyricLine(text=text, start=words[0].start if len(words) < len(ln.words) else ln.start - start,
+                                 end=ln.end - start, words=words, estimated=ln.estimated))  # fmt: skip
+    return out
 
 
 def _line_with_word_stamps(body: str, start: float, end: float) -> LyricLine:

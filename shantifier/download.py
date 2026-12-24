@@ -89,9 +89,12 @@ def fetch_audio(
     cmd += ["-i", str(raw)]
     if duration:
         cmd += ["-t", f"{duration:.3f}"]
-    cmd += ["-vn", "-ac", "2", "-ar", str(sample_rate), "-c:a", "pcm_s16le", str(out_wav)]
+    # Under another name until it is whole, so a run stopped here isn't taken for the song next time.
+    part = out_wav.with_name(out_wav.stem + ".part.wav")
+    cmd += ["-vn", "-ac", "2", "-ar", str(sample_rate), "-c:a", "pcm_s16le", str(part)]
     try:
         run(cmd)
+        part.replace(out_wav)
     except RuntimeError as exc:
         if is_url(source):
             raise

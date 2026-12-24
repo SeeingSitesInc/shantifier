@@ -41,12 +41,35 @@ if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
 
 # The container sees the current folder as /work. Files and folders given by
 # path elsewhere (a song in ~/Music, say) are mounted read-only and the
-# argument is rewritten to point at them.
+# argument is rewritten to point at them. The folder an -o or --work-dir
+# elsewhere is in is mounted writable: written only inside the container, the
+# shanty would be gone with it.
 mounts=()
 args=()
 n=0
+writable() {
+  local dir
+  mkdir -p "$(dirname "$1")"
+  dir="$(cd "$(dirname "$1")" && pwd)"
+  case "$dir/" in
+    "$PWD"/*) seen="/work${dir#"$PWD"}/$(basename "$1")" ;;
+    *)
+      n=$((n + 1))
+      mounts+=(-v "$dir:/out/$n")
+      seen="/out/$n/$(basename "$1")"
+      ;;
+  esac
+}
+prev=""
 for a in "$@"; do
-  if [[ "$a" != -* && -e "$a" ]]; then
+  given="$a"
+  if [[ "$prev" == "-o" || "$prev" == "--output" || "$prev" == "--work-dir" ]]; then
+    writable "$a"
+    a="$seen"
+  elif [[ "$a" == --output=* || "$a" == --work-dir=* ]]; then
+    writable "${a#*=}"
+    a="${a%%=*}=$seen"
+  elif [[ "$a" != -* && -e "$a" ]]; then
     abs="$(cd "$(dirname "$a")" && pwd)/$(basename "$a")"
     case "$abs" in
       "$PWD"/*) a="/work/${abs#"$PWD"/}" ;;
@@ -58,6 +81,7 @@ for a in "$@"; do
     esac
   fi
   args+=("$a")
+  prev="$given"
 done
 
 exec docker run --rm ${gpu[@]+"${gpu[@]}"} ${tty[@]+"${tty[@]}"} ${mounts[@]+"${mounts[@]}"} --entrypoint "$prog" \

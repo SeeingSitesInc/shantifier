@@ -236,3 +236,21 @@ def test_catalog_install_checks_terms_and_checksums(tmp_path, monkeypatch, fake_
     files["Chiaki.zip"] = b"damaged"
     with pytest.raises(RuntimeError, match="Checksum"):
         voices.main(["install", "chiaki", "--accept-terms"])
+
+
+def test_installing_a_bank_from_its_own_folder_keeps_the_others(tmp_path, monkeypatch):
+    from shantifier import voices
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("SHANTIFIER_HOME", str(home))
+    for folder in (home / "voicebanks" / "other", tmp_path / "Mine"):
+        folder.mkdir(parents=True)
+        (folder / "dsconfig.yaml").write_text(folder.name)
+    monkeypatch.chdir(tmp_path / "Mine")
+    assert voices.main(["install", "."]) == 0
+    # Installing the installed copy again must not delete it before it is read.
+    assert voices.main(["install", str(home / "voicebanks" / "mine")]) == 0
+    with pytest.raises(SystemExit, match="can't name a voicebank"):
+        voices.main(["install", ".", "--name", ".."])
+    got = {p.name: (p / "dsconfig.yaml").read_text() for p in (home / "voicebanks").iterdir()}
+    assert got == {"other": "other", "mine": "Mine"}

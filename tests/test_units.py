@@ -61,6 +61,24 @@ def test_repeated_lines_go_to_the_crew():
     assert "SHANTYMAN: verse one here" in sheet and "CREW:      chorus line yes" in sheet
 
 
+def test_lyric_headings_are_not_sung_and_old_encodings_read(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_bytes("[Verse 1]\nHaul away, José\n\n[Chorus]\nHaul away home\n".encode("cp1252"))
+    assert [ln.text for ln in read_lyrics_file(f, 10.0)] == ["Haul away, José", "Haul away home"]
+    f = tmp_path / "a.lrc"
+    f.write_bytes("\ufeff[00:01.00]Hello there\n[00:03.00][Chorus]\n".encode())
+    assert [ln.text for ln in read_lyrics_file(f, 10.0)] == ["Hello there"]
+
+
+def test_timed_lyrics_follow_the_clip(tmp_path):
+    lrc = tmp_path / "a.lrc"
+    lrc.write_text("[00:10.00]before it\n[00:28.00]one two three four\n[00:32.00]inside it\n[00:45.00]after it\n")
+    lines = read_lyrics_file(lrc, 10.0, clip_start=30.0)
+    assert [(ln.text, ln.start) for ln in lines] == [("three four", 0.0), ("inside it", 2.0)]
+    # A song cut short with --duration keeps only the lines in it.
+    assert [ln.text for ln in read_lyrics_file(lrc, 20.0)] == ["before it"]
+
+
 def test_lrc_and_plain_lyrics(tmp_path):
     lrc = tmp_path / "a.lrc"
     lrc.write_text("[ar:Someone]\n[00:01.00]hello there\n[00:03.50]second line\n")

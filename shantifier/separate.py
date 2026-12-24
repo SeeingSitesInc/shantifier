@@ -65,11 +65,12 @@ def separate(
     return paths
 
 
-def stems_from_dir(stems_dir: Path) -> dict[str, Path]:
+def stems_from_dir(stems_dir: Path, work_dir: Path) -> dict[str, Path]:
     """Use stems the user already has (skip Demucs).
 
     Needs vocals.wav. accompaniment.wav is optional; if missing, the other
-    files in the folder (drums/bass/other.wav, as Demucs writes them) are mixed.
+    files in the folder (drums/bass/other.wav, as Demucs writes them) are mixed
+    into ``work_dir``; nothing is written to the user's folder, which may be read-only.
     """
     stems_dir = Path(stems_dir)
     vocals = stems_dir / "vocals.wav"
@@ -85,7 +86,7 @@ def stems_from_dir(stems_dir: Path) -> dict[str, Path]:
         for p in parts:
             data, sr = read_audio(p, sr=sr)
             mixed = data if mixed is None else _add(mixed, data)
-        accomp = write_audio(stems_dir / "accompaniment.wav", mixed, sr)
+        accomp = write_audio(Path(work_dir) / "accompaniment.wav", mixed, sr)
     return {"vocals": vocals, "accompaniment": accomp}
 
 

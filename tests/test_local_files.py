@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 
+import numpy as np
 import pytest
 import soundfile as sf
 from conftest import needs_fluidsynth
@@ -10,6 +11,7 @@ from conftest import needs_fluidsynth
 from shantifier import pipeline
 from shantifier.download import content_id, fetch_audio, normalize_source
 from shantifier.pipeline import PipelineOptions, run_pipeline
+from shantifier.separate import stems_from_dir
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 
@@ -53,6 +55,49 @@ def test_local_file_end_to_end(demo_song, tmp_path, monkeypatch, ext):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(demo_song / "song.wav"), "-af", "volume=0.5", str(song)], check=True)
     run_pipeline(PipelineOptions(source=str(song), lyrics_file=demo_song / "lyrics.lrc", mp3=False, work_dir=tmp_path / "work"))
     assert len(calls) == 2
+
+
+@needs_fluidsynth
+@needs_ffmpeg
+def test_a_stopped_run_does_not_lend_its_stems_to_the_next_song(demo_song, tmp_path, monkeypatch):
+    """Song B under song A's name, stopped during separation, then run again: B's stems, not A's."""
+    song = tmp_path / "song.wav"
+    separate, calls = _fake_separate(demo_song)
+    opts = {"source": str(song), "lyrics_file": demo_song / "lyrics.lrc", "mp3": False, "work_dir": tmp_path / "work"}
+    monkeypatch.chdir(tmp_path)
+
+    def stopped(*a, **k):
+        raise KeyboardInterrupt
+
+    shutil.copy(demo_song / "song.wav", song)
+    monkeypatch.setattr(pipeline, "separate", separate)
+    run_pipeline(PipelineOptions(**opts))
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(demo_song / "song.wav"), "-af", "volume=0.5", str(song)], check=True)
+    monkeypatch.setattr(pipeline, "separate", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        run_pipeline(PipelineOptions(**opts))
+    monkeypatch.setattr(pipeline, "separate", separate)
+    run_pipeline(PipelineOptions(**opts))
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("song,out", [("song.wav", "song.wav"), ("song.mp3", "song.wav")])
+def test_the_song_itself_is_never_the_output(tmp_path, song, out):
+    (tmp_path / song).write_bytes(b"my song")
+    with pytest.raises(ValueError, match="would replace the song itself"):
+        run_pipeline(PipelineOptions(source=str(tmp_path / song), output=tmp_path / out, work_dir=tmp_path / "work"))
+    assert (tmp_path / song).read_bytes() == b"my song"
+
+
+def test_separate_stems_are_mixed_outside_the_users_folder(tmp_path):
+    stems = tmp_path / "stems"
+    stems.mkdir()
+    for name in ("vocals", "drums", "bass"):
+        sf.write(stems / f"{name}.wav", np.full((1000, 2), 0.1), 44100)
+    got = stems_from_dir(stems, tmp_path)
+    assert got["accompaniment"] == tmp_path / "accompaniment.wav"
+    assert sf.read(got["accompaniment"])[0].max() == pytest.approx(0.2, abs=0.001)
+    assert sorted(f.name for f in stems.iterdir()) == ["bass.wav", "drums.wav", "vocals.wav"]
 
 
 @needs_ffmpeg

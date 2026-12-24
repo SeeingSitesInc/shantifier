@@ -27,7 +27,16 @@ def test_wrapper_mounts_files_from_other_folders(tmp_path):
     subprocess.run([str(ROOT / "shantify"), str(music / "My Song.mp3"), "-o", "out.wav"], cwd=here, env=env, check=True)
     run_args = log.read_text().split("---\n")[-2].splitlines()
     assert f"{music}:/in/1:ro" in run_args
-    assert run_args[-3:] == ["/in/1/My Song.mp3", "-o", "out.wav"]
+    assert run_args[-3:] == ["/in/1/My Song.mp3", "-o", "/work/out.wav"]
+
+    # The folder of an output elsewhere is mounted too (writable), or the result would be lost.
+    subprocess.run(
+        [str(ROOT / "shantify"), "local.wav", "-o", str(tmp_path / "Shanties" / "mine.wav"), f"--work-dir={music}/work"],
+        cwd=here, env=env, check=True,
+    )  # fmt: skip
+    run_args = log.read_text().split("---\n")[-2].splitlines()
+    assert f"{tmp_path}/Shanties:/out/1" in run_args and f"{music}:/out/2" in run_args
+    assert run_args[-4:] == ["/work/local.wav", "-o", "/out/1/mine.wav", "--work-dir=/out/2/work"]
 
     subprocess.run([str(ROOT / "shantify"), "local.wav"], cwd=here, env=env, check=True)
     run_args = log.read_text().split("---\n")[-2].splitlines()

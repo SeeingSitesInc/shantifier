@@ -1,0 +1,11 @@
+# Keeps the workflows' actions current. The Python dependencies are open-ended ranges (numpy>=2.0 and the like), so pip has nothing to raise; the lockfile here is rye's, which Dependabot does not read.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns: ["*"]
